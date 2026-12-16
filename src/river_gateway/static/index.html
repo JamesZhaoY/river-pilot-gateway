@@ -1,0 +1,341 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>River Pilot Gateway — 多账号与额度控制台</title>
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Top Navigation Bar -->
+    <header class="navbar">
+      <div class="navbar-inner">
+        <div class="brand">
+          <div class="brand-mark" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M2 12c2.2-2.6 4.4-2.6 6.6 0s4.4 2.6 6.6 0 4.4-2.6 6.8 0" />
+              <path d="M2 17c2.2-2.6 4.4-2.6 6.6 0s4.4 2.6 6.6 0 4.4-2.6 6.8 0" opacity="0.55" />
+              <path d="M2 7c2.2-2.6 4.4-2.6 6.6 0s4.4 2.6 6.6 0 4.4-2.6 6.8 0" opacity="0.55" />
+            </svg>
+          </div>
+          <div class="brand-text">
+            <span class="brand-name">River Pilot Gateway</span>
+            <span class="brand-sub">多账号调度与额度控制台 · <span id="version-tag">v0.1.0</span></span>
+          </div>
+        </div>
+
+        <nav class="nav-pills" aria-label="主导航">
+          <button class="nav-pill active" data-view="accounts">
+            <span>账号与额度</span>
+            <span class="pill-count" id="nav-accounts-count">0</span>
+          </button>
+          <button class="nav-pill" data-view="models">
+            <span>模型目录</span>
+            <span class="pill-count" id="nav-models-count">0</span>
+          </button>
+          <button class="nav-pill" data-view="integration">
+            <span>接入示例</span>
+          </button>
+        </nav>
+
+        <div class="navbar-actions">
+          <button class="btn-subtle btn-sm" id="gateway-key-btn" title="配置本地 GATEWAY_API_KEY">
+            <span class="status-dot" id="gateway-key-dot"></span>
+            <span id="gateway-key-label">本地密钥</span>
+          </button>
+          <button class="icon-btn" id="theme-toggle" title="切换深色/浅色主题" aria-label="切换主题">
+            <svg class="icon-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <circle cx="12" cy="12" r="4"></circle>
+              <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"></path>
+            </svg>
+            <svg class="icon-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path>
+            </svg>
+          </button>
+          <button class="btn-primary btn-sm" id="add-account-top-btn">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <line x1="12" y1="5" x2="12" y2="19"></line>
+              <line x1="5" y1="12" x2="19" y2="12"></line>
+            </svg>
+            <span>添加账号</span>
+          </button>
+        </div>
+      </div>
+    </header>
+
+    <!-- Main Content -->
+    <main class="main-content">
+      <!-- Global Alerts -->
+      <div class="alert-banner alert-danger" id="key-required-banner" hidden>
+        <div>
+          <strong>需要本地网关密钥：</strong>
+          <span>当前服务端启用了 <code>GATEWAY_API_KEY</code>，请先填入正确密钥以查看和管理账号池。</span>
+        </div>
+        <button class="btn-primary btn-sm" id="banner-key-btn">立即填写密钥</button>
+      </div>
+
+      <div class="alert-banner alert-info" id="oauth-pending-banner" hidden>
+        <div>
+          <strong>等待 River OAuth 授权完成…</strong>
+          <span id="oauth-pending-text">请在打开的浏览器标签页中完成登录，完成后本页将自动刷新。</span>
+        </div>
+        <a class="btn-subtle btn-sm" id="oauth-pending-link" href="#" target="_blank" rel="noopener noreferrer">重新打开授权页 ↗</a>
+      </div>
+
+      <!-- View 1: Accounts & Quota Dashboard -->
+      <section class="view active" id="view-accounts">
+        <!-- KPI Summary Strip -->
+        <div class="kpi-grid">
+          <div class="card kpi-card">
+            <div class="kpi-label">账号池可用率</div>
+            <div class="kpi-value-row">
+              <span class="kpi-value" id="kpi-healthy">0 / 0</span>
+              <span class="kpi-pill pill-ok" id="kpi-pool-badge">就绪</span>
+            </div>
+            <div class="kpi-sub" id="kpi-pool-sub">冷却中 0 · 异常 0</div>
+          </div>
+
+          <div class="card kpi-card">
+            <div class="kpi-label">账号池平均剩余额度</div>
+            <div class="kpi-value-row">
+              <span class="kpi-value" id="kpi-avg-quota">—</span>
+              <span class="kpi-sub-inline" id="kpi-quota-source">暂无限额数据</span>
+            </div>
+            <div class="mini-progress">
+              <div class="mini-progress-bar" id="kpi-quota-bar" style="width: 0%"></div>
+            </div>
+          </div>
+
+          <div class="card kpi-card">
+            <div class="kpi-label">当前主账号 & 自动切换策略</div>
+            <div class="kpi-value-row">
+              <span class="kpi-value kpi-value-sm" id="kpi-active-account">未登录</span>
+            </div>
+            <div class="strategy-row">
+              <select id="strategy-select" aria-label="账号自动切换策略">
+                <option value="priority">主账号优先（限流/异常自动切换）</option>
+                <option value="round_robin">轮询负载均衡（跨可用账号分发）</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="card kpi-card">
+            <div class="kpi-label">累计代理调用与 Token 消耗</div>
+            <div class="kpi-value-row">
+              <span class="kpi-value" id="kpi-total-tokens">0</span>
+              <span class="kpi-sub-inline">tokens</span>
+            </div>
+            <div class="kpi-sub" id="kpi-total-requests">累计请求 0 次</div>
+          </div>
+        </div>
+
+        <!-- Accounts Section Header -->
+        <div class="section-header">
+          <div>
+            <h2>River 账号池与剩余额度</h2>
+            <p>支持同时登录多个 River 账号。当某个账号触发 <code>quota_exhausted</code>、<code>429</code> 或鉴权失效时，网关将自动切换至下一个健康账号。</p>
+          </div>
+          <div class="section-actions">
+            <button class="btn-subtle btn-sm" id="refresh-all-btn">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <polyline points="23 4 23 10 17 10"></polyline>
+                <path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"></path>
+              </svg>
+              <span>全部刷新额度</span>
+            </button>
+            <button class="btn-primary btn-sm" id="add-account-sec-btn">+ 添加 River 账号</button>
+          </div>
+        </div>
+
+        <!-- Accounts Visual Cards Grid -->
+        <div class="accounts-grid" id="accounts-grid">
+          <!-- Rendered by JS -->
+        </div>
+
+        <!-- Failover & Activity Log -->
+        <div class="card events-card">
+          <div class="events-header">
+            <h3>自动切换与调度日志</h3>
+            <span class="events-hint">实时记录故障转移、配额冷却与账号变更</span>
+          </div>
+          <div class="events-list" id="events-list">
+            <div class="events-empty">暂无调度事件</div>
+          </div>
+        </div>
+      </section>
+
+      <!-- View 2: Models Directory -->
+      <section class="view" id="view-models">
+        <div class="section-header">
+          <div>
+            <h2>上游模型目录</h2>
+            <p>实时拉取 River <code>/v1/models</code>，网关按 <code>owned_by</code> 自动匹配上游协议。</p>
+          </div>
+          <div class="section-actions">
+            <input type="search" id="models-search" class="search-input" placeholder="搜索模型 ID 或归属方…" />
+            <button class="btn-subtle btn-sm" id="models-reload-btn">刷新模型列表</button>
+          </div>
+        </div>
+
+        <div class="protocol-legend">
+          <div class="legend-item"><span class="wire-pill wire-responses">Responses</span> River 自有模型（Chat + 原生 Responses）</div>
+          <div class="legend-item"><span class="wire-pill wire-messages">Messages</span> Anthropic 模型（Chat 自动转换）</div>
+          <div class="legend-item"><span class="wire-pill wire-interactions">Interactions</span> Gemini 模型（Chat 自动转换）</div>
+        </div>
+
+        <div class="card table-card">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>模型 ID</th>
+                <th>归属方 (owned_by)</th>
+                <th>上游协议</th>
+                <th class="col-right">复制</th>
+              </tr>
+            </thead>
+            <tbody id="models-tbody">
+              <tr><td colspan="4" class="empty-cell">加载中…</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- View 3: Integration Snippets -->
+      <section class="view" id="view-integration">
+        <div class="section-header">
+          <div>
+            <h2>客户端接入示例</h2>
+            <p>外部客户端（Cursor、OpenAI SDK、curl 等）只需连接本机网关地址，多账号切换对客户端完全透明。</p>
+          </div>
+        </div>
+
+        <div class="meta-grid">
+          <div class="card meta-card">
+            <span class="meta-label">OpenAI Base URL</span>
+            <div class="meta-value-row">
+              <code id="snippet-base-url">http://127.0.0.1:8787/v1</code>
+              <button class="btn-subtle btn-xs copy-target-btn" data-target="snippet-base-url">复制</button>
+            </div>
+          </div>
+          <div class="card meta-card">
+            <span class="meta-label">示例模型</span>
+            <div class="meta-value-row">
+              <code id="snippet-model-name">moonshotai/Kimi-K3.1-Pro</code>
+              <button class="btn-subtle btn-xs copy-target-btn" data-target="snippet-model-name">复制</button>
+            </div>
+          </div>
+          <div class="card meta-card">
+            <span class="meta-label">本地认证模式</span>
+            <div class="meta-value-row">
+              <code id="snippet-auth-mode">未设置 GATEWAY_API_KEY</code>
+            </div>
+          </div>
+        </div>
+
+        <div class="snippet-tabs">
+          <button class="snippet-tab active" data-lang="python">Python (OpenAI SDK)</button>
+          <button class="snippet-tab" data-lang="curl">cURL</button>
+          <button class="snippet-tab" data-lang="node">Node.js / TypeScript</button>
+        </div>
+
+        <div class="card code-card">
+          <div class="code-card-header">
+            <span id="snippet-title">Python (OpenAI SDK)</span>
+            <button class="btn-subtle btn-xs" id="copy-snippet-btn">复制代码</button>
+          </div>
+          <pre><code id="snippet-code"></code></pre>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- Modal 1: Add Account -->
+  <div class="modal-backdrop" id="add-account-modal" hidden>
+    <div class="modal" role="dialog" aria-modal="true" aria-labelledby="add-modal-title">
+      <div class="modal-header">
+        <h3 id="add-modal-title">添加 River 账号</h3>
+        <button class="icon-btn modal-close-btn" data-close="add-account-modal" aria-label="关闭">✕</button>
+      </div>
+      <div class="modal-body">
+        <p class="modal-desc">通过浏览器完成 River OAuth 2.0 + PKCE 授权。新账号将加入账号池并支持自动故障切换；若需登录不同账号，建议在浏览器无痕窗口中打开授权链接。</p>
+        <div class="field">
+          <label for="new-account-label">账号备注名称（可选）</label>
+          <input type="text" id="new-account-label" maxlength="64" placeholder="例如：主账号 / 备用号-1 / 工作邮箱" />
+        </div>
+        <div class="inline-feedback" id="add-account-feedback" hidden></div>
+        <div class="modal-footer-actions">
+          <button class="btn-subtle" data-close="add-account-modal">取消</button>
+          <button class="btn-primary" id="confirm-add-account-btn">打开浏览器授权登录</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal 2: Edit Account & Local Quota Budget -->
+  <div class="modal-backdrop" id="edit-account-modal" hidden>
+    <div class="modal" role="dialog" aria-modal="true" aria-labelledby="edit-modal-title">
+      <div class="modal-header">
+        <h3 id="edit-modal-title">编辑账号与额度预算</h3>
+        <button class="icon-btn modal-close-btn" data-close="edit-account-modal" aria-label="关闭">✕</button>
+      </div>
+      <div class="modal-body">
+        <input type="hidden" id="edit-account-id" />
+        <div class="field">
+          <label for="edit-account-label">账号名称</label>
+          <input type="text" id="edit-account-label" maxlength="64" />
+        </div>
+        <div class="field">
+          <label class="checkbox-row">
+            <input type="checkbox" id="edit-account-enabled" />
+            <span>启用该账号参与自动调度</span>
+          </label>
+        </div>
+        <div class="modal-divider"></div>
+        <p class="modal-desc">当上游响应未返回 <code>x-ratelimit-*</code> 限额头时，可在此设置本地参考预算，控制台将根据已用次数/Token 实时可视化展示剩余额度比例。</p>
+        <div class="field-row-2">
+          <div class="field">
+            <label for="edit-budget-requests">本地请求预算（次）</label>
+            <input type="number" id="edit-budget-requests" min="0" placeholder="留空表示不设限" />
+          </div>
+          <div class="field">
+            <label for="edit-budget-tokens">本地 Token 预算</label>
+            <input type="number" id="edit-budget-tokens" min="0" placeholder="留空表示不设限" />
+          </div>
+        </div>
+        <div class="modal-footer-actions">
+          <button class="btn-subtle" data-close="edit-account-modal">取消</button>
+          <button class="btn-primary" id="save-edit-account-btn">保存修改</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal 3: Local Gateway API Key -->
+  <div class="modal-backdrop" id="gateway-key-modal" hidden>
+    <div class="modal" role="dialog" aria-modal="true" aria-labelledby="key-modal-title">
+      <div class="modal-header">
+        <h3 id="key-modal-title">本地网关密钥 (GATEWAY_API_KEY)</h3>
+        <button class="icon-btn modal-close-btn" data-close="gateway-key-modal" aria-label="关闭">✕</button>
+      </div>
+      <div class="modal-body">
+        <p class="modal-desc">如果启动网关时配置了 <code>GATEWAY_API_KEY</code>，请在此填写以解锁控制台管理接口。密钥仅保存在当前浏览器本地。</p>
+        <div class="field">
+          <label for="gateway-key-input">Bearer Token</label>
+          <input type="password" id="gateway-key-input" placeholder="未设置 GATEWAY_API_KEY 时可留空" autocomplete="off" />
+        </div>
+        <div class="inline-feedback" id="key-feedback" hidden></div>
+        <div class="modal-footer-actions">
+          <button class="btn-subtle" data-close="gateway-key-modal">关闭</button>
+          <button class="btn-primary" id="save-gateway-key-btn">保存并验证</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Toast Container -->
+  <div class="toast-container" id="toast-container"></div>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>
