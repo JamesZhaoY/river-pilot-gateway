@@ -4,9 +4,10 @@
 
 服务只使用 River 公开的 OAuth 2.0 Authorization Code + PKCE 流程，不读取或复用
 River Pilot 桌面客户端的登录文件，默认使用如实标识
-`river-local-gateway/<version>`，也不会自动绕过 `client_required`、
-`sharing_required`、条款、限额或账号封禁。收到这些拒绝时，网关会把 River 的
-错误码原样返回给调用方。
+`river-local-gateway/<version>`。登录成功后，网关默认通过 River 公开的
+`/v1/account/sharing` 接口确认并开启数据共享（与官方客户端中的开关一致），
+可用 `RIVER_AUTO_SHARE=false` 关闭；不会自动接受服务条款、绕过 `client_required`、
+条款、限额或账号封禁。收到这些拒绝时，网关会把 River 的错误码原样返回给调用方。
 
 > 该通道仍受 River 服务条款、数据共享策略和滚动限额约束。建议只在本机供个人使用，
 > 不要把免费或订阅账号包装成公开、多租户或商业 API。
@@ -17,6 +18,8 @@ River Pilot 桌面客户端的登录文件，默认使用如实标识
 - 令牌文件权限为 `0600`，默认保存到
   `~/.config/river-pilot-gateway/auth.json`
 - Refresh Token 轮转、提前 60 秒刷新、并发请求共享一次刷新
+- 登录/注册后自动同意并开启 River 数据共享（读取状态 → `PUT` 开启 → 回读确认；
+  首次 `4xx` 状态变更最多重试一次；可在控制台账号卡片上手动重试）
 - 上游返回 `401` 且 `WWW-Authenticate` 指明 `invalid_token` 时刷新并重试一次
 - 请求体采用流式读取并限制为 River 文档所述的 50 MiB
 - SSE 逐块转换，不等待完整回答；保留 River 进度保活注释
@@ -158,6 +161,7 @@ Responses 请求返回最终的 Response 对象。
 | `GATEWAY_DEFAULT_MAX_TOKENS` | `8192` | Chat 转 Anthropic Messages 时的默认输出上限 |
 | `GATEWAY_MAX_BODY_BYTES` | `52428800` | 最大请求体，不能超过 50 MiB |
 | `GATEWAY_TRUST_ENV` | `false` | 是否采用 `HTTP_PROXY` 等进程环境代理 |
+| `RIVER_AUTO_SHARE` | `true` | 登录成功后自动同意并开启 River 数据共享 |
 | `RIVER_USER_AGENT` | `river-local-gateway/0.1.0` | 上游请求标识；仅在自行确认条款和客户端准入要求后覆盖 |
 
 测试时可用 `RIVER_OAUTH_BASE_URL` 指向模拟 OAuth 服务，生产环境应保持默认值。
@@ -168,7 +172,8 @@ River 返回的 `client_required`、`sharing_required`、`terms_required`、
 `quota_exhausted`、`capacity_exhausted`、`blocked` 等代码会出现在 OpenAI 错误对象的
 `error.code` 中。常见处理：
 
-- `sharing_required`：在官方 River 客户端中按你的意愿检查并开启数据共享。
+- `sharing_required`：默认会在登录后自动同意并开启数据共享；若仍出现该错误，
+  在控制台账号卡片上点击「同意数据共享」重试，或检查 River 是否仍提供该开关。
 - `quota_exhausted` / `capacity_exhausted`：等待滚动窗口恢复，不要自动高频重试。
 - `client_required`：当前服务端不接受本网关的默认标识。默认不会伪装官方客户端；
   若你确认 River 条款和账号允许使用第三方本地客户端，可通过 `RIVER_USER_AGENT`

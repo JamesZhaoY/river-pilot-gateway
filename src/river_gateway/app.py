@@ -61,6 +61,7 @@ class Runtime:
     login_url: str | None = field(default=None)
     login_label: str | None = field(default=None)
     login_error: str | None = field(default=None)
+    login_sharing: dict[str, Any] | None = field(default=None)
 
 
 class RequestIdMiddleware:
@@ -281,6 +282,8 @@ async def api_status(request: Request) -> JSONResponse:
                 "login_url": runtime.login_url if login_in_progress else None,
                 "login_label": runtime.login_label if login_in_progress else None,
                 "login_error": runtime.login_error,
+                "login_sharing": runtime.login_sharing,
+                "auto_share": runtime.settings.auto_share,
                 "pool": pool_snapshot,
             }
         )
@@ -306,6 +309,7 @@ async def _start_oauth_login(
         )
 
     runtime.login_error = None
+    runtime.login_sharing = None
     runtime.login_url = None
     runtime.login_label = label.strip()[:64] if label and label.strip() else None
     loop = asyncio.get_running_loop()
@@ -324,10 +328,22 @@ async def _start_oauth_login(
                 open_browser=False,
                 on_url=on_url,
             )
-            await runtime.pool.add_or_update_account(
+            record = await runtime.pool.add_or_update_account(
                 tokens, label=runtime.login_label, make_active=True
             )
             runtime.session.reload()
+            if runtime.settings.auto_share:
+                try:
+                    sharing = await runtime.pool.enable_sharing(record.id)
+                    runtime.login_sharing = sharing.as_dict()
+                except Exception as share_error:  # noqa: BLE001 - login already succeeded
+                    runtime.login_sharing = {
+                        "ok": False,
+                        "enabled": False,
+                        "changed": False,
+                        "offered": False,
+                        "message": getattr(share_error, "message", str(share_error)),
+                    }
             runtime.login_error = None
         except asyncio.CancelledError:
             raise
@@ -382,6 +398,10 @@ async def api_auth_logout(request: Request) -> JSONResponse:
     _check_gateway_key(request, runtime.settings)
     if runtime.login_task is not None and not runtime.login_task.done():
         runtime.login_task.cancel()
+        try:
+            await runtime.login_task
+        except asyncio.CancelledError:
+            pass
     snapshot = runtime.pool.snapshot()
     active_id = snapshot.get("active_account_id")
     if isinstance(active_id, str) and active_id:
@@ -389,6 +409,7 @@ async def api_auth_logout(request: Request) -> JSONResponse:
     else:
         await runtime.session.revoke()
     runtime.login_error = None
+    runtime.login_sharing = None
     return JSONResponse(
         {
             "status": "ok",
@@ -469,6 +490,19 @@ async def api_account_refresh(request: Request) -> JSONResponse:
     account_id = request.path_params["account_id"]
     await runtime.upstream.probe_account(account_id)
     return JSONResponse(runtime.pool.snapshot())
+
+
+async def api_account_enable_sharing(request: Request) -> JSONResponse:
+    runtime = _runtime(request)
+    _check_gateway_key(request, runtime.settings)
+    account_id = request.path_params["account_id"]
+    result = await runtime.pool.enable_sharing(account_id)
+    return JSONResponse(
+        {
+            "sharing": result.as_dict(),
+            "pool": runtime.pool.snapshot(),
+        }
+    )
 
 
 async def api_accounts_refresh_all(request: Request) -> JSONResponse:
@@ -727,6 +761,11 @@ def create_app(
         Route("/api/accounts/refresh-all", api_accounts_refresh_all, methods=["POST"]),
         Route("/api/accounts/{account_id}/activate", api_account_activate, methods=["POST"]),
         Route("/api/accounts/{account_id}/refresh", api_account_refresh, methods=["POST"]),
+        Route(
+            "/api/accounts/{account_id}/sharing",
+            api_account_enable_sharing,
+            methods=["POST"],
+        ),
         Route("/api/accounts/{account_id}", api_account_update, methods=["PATCH"]),
         Route("/api/accounts/{account_id}", api_account_delete, methods=["DELETE"]),
         Route("/v1/models", models, methods=["GET"]),
