@@ -29,6 +29,7 @@ from .auth import (
 )
 from .config import Settings
 from .errors import GatewayError, ReauthenticationRequired
+from .sharing import SharingResult, ensure_sharing_enabled
 
 SwitchStrategy = Literal["priority", "round_robin"]
 AccountStatus = Literal["healthy", "cooldown", "needs_reauth", "blocked", "disabled"]
@@ -436,7 +437,15 @@ class AccountRecord:
 @dataclass(slots=True)
 class SwitchEvent:
     timestamp: float
-    kind: Literal["failover", "cooldown", "error", "login", "logout", "manual_switch"]
+    kind: Literal[
+        "failover",
+        "cooldown",
+        "error",
+        "login",
+        "logout",
+        "manual_switch",
+        "sharing",
+    ]
     from_account: str | None
     to_account: str | None
     reason: str
@@ -584,6 +593,7 @@ class AccountPool:
         self._rr_cursor = 0
         self._loaded = False
         self._lock = asyncio.Lock()
+        self._sharing_locks: dict[str, asyncio.Lock] = {}
         self._events: deque[SwitchEvent] = deque(maxlen=MAX_SWITCH_EVENTS)
 
     def _ensure_loaded(self) -> None:
@@ -621,7 +631,15 @@ class AccountPool:
 
     def _record_event(
         self,
-        kind: Literal["failover", "cooldown", "error", "login", "logout", "manual_switch"],
+        kind: Literal[
+            "failover",
+            "cooldown",
+            "error",
+            "login",
+            "logout",
+            "manual_switch",
+            "sharing",
+        ],
         reason: str,
         *,
         from_account: str | None = None,
@@ -767,6 +785,67 @@ class AccountPool:
                 acc.tokens = await self._refresh_locked(acc)
                 self._persist()
             return acc.tokens.access_token
+
+    def _sharing_lock(self, account_id: str) -> asyncio.Lock:
+        lock = self._sharing_locks.get(account_id)
+        if lock is None:
+            lock = asyncio.Lock()
+            self._sharing_locks[account_id] = lock
+        return lock
+
+    async def enable_sharing(self, account_id: str) -> SharingResult:
+        """Turn River data sharing on for one pooled account and log the outcome."""
+        async with self._sharing_lock(account_id):
+            async with self._lock:
+                self._ensure_loaded()
+                acc = self._find_locked(account_id)
+                if acc is None:
+                    raise GatewayError(
+                        "Account not found.",
+                        status_code=404,
+                        code="account_not_found",
+                    )
+                label = acc.label
+            token = await self.access_token_for(account_id)
+            result = await ensure_sharing_enabled(
+                self.settings, self.client, token
+            )
+            async with self._lock:
+                self._ensure_loaded()
+                acc = self._find_locked(account_id)
+                if acc is None:
+                    raise GatewayError(
+                        "Account was removed while enabling data sharing.",
+                        status_code=409,
+                        code="account_removed",
+                    )
+                if not hmac.compare_digest(acc.tokens.access_token, token):
+                    return SharingResult(
+                        ok=False,
+                        enabled=False,
+                        changed=False,
+                        offered=result.offered,
+                        message="账号在开启数据共享期间重新登录，结果未确认，请重试",
+                        title=result.title,
+                        policy_url=result.policy_url,
+                        version=result.version,
+                        revision=result.revision,
+                    )
+                label = acc.label
+                if result.ok and result.enabled:
+                    self._record_event(
+                        "sharing",
+                        f"{label} 已同意并开启 River 数据共享",
+                        to_account=label,
+                    )
+                elif not result.ok:
+                    self._record_event(
+                        "error",
+                        f"{label} 开启 River 数据共享失败：{result.message}",
+                        from_account=label,
+                    )
+                self._persist()
+            return result
 
     async def refresh_after_for(self, account_id: str, rejected_token: str) -> str:
         async with self._lock:

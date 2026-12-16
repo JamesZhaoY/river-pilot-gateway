@@ -764,6 +764,7 @@ pre {
 .tag-logout { background: var(--danger-soft); color: var(--danger); }
 .tag-manual_switch { background: var(--bg-subtle); color: var(--text-secondary); }
 .tag-error { background: var(--danger-soft); color: var(--danger); }
+.tag-sharing { background: var(--success-soft); color: var(--success); }
 
 /* Models & Integration */
 .search-input {

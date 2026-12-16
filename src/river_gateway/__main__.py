@@ -11,6 +11,7 @@ from .app import create_app
 from .auth import OAuthSession, login_with_browser
 from .config import ConfigurationError, Settings
 from .errors import GatewayError
+from .sharing import ensure_sharing_enabled
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -66,6 +67,18 @@ async def _login(args: argparse.Namespace, settings: Settings) -> int:
     print(f"Signed in. Session saved to {settings.token_file}.")
     if tokens.expires_at is None:
         print("Token expiration: server-controlled")
+    if settings.auto_share:
+        async with httpx.AsyncClient(
+            follow_redirects=False, trust_env=settings.trust_env
+        ) as client:
+            result = await ensure_sharing_enabled(settings, client, tokens.access_token)
+        print(f"Data sharing: {result.message}")
+        if not result.ok:
+            print(
+                "Data sharing was not enabled; run the gateway UI and use "
+                "'同意数据共享', or re-run login after fixing the cause.",
+                file=sys.stderr,
+            )
     return 0
 
 

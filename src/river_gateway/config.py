@@ -16,7 +16,7 @@ _USER_AGENT = re.compile(r"^[A-Za-z0-9][A-Za-z0-9.\-]*/[A-Za-z0-9.\-]{1,64}$")
 
 
 def _default_user_agent() -> str:
-    return f"river-pilot/dev-gateway{__version__}"
+    return f"river-local-gateway/{__version__}"
 
 
 class ConfigurationError(ValueError):
@@ -67,6 +67,7 @@ class Settings:
     default_max_tokens: int = 8192
     max_body_bytes: int = MAX_REQUEST_BODY_BYTES
     trust_env: bool = False
+    auto_share: bool = True
     user_agent: str = field(default_factory=_default_user_agent)
     prompt_cache_key: str | None = "river-gateway"
     device_name: str = field(
@@ -132,6 +133,10 @@ class Settings:
     def revocation_endpoint(self) -> str:
         return f"{self.oauth_base_url}/oauth/revoke"
 
+    @property
+    def sharing_endpoint(self) -> str:
+        return f"{self.oauth_base_url}/v1/account/sharing"
+
     @classmethod
     def from_env(
         cls, environ: os._Environ[str] | dict[str, str] | None = None
@@ -157,6 +162,8 @@ class Settings:
             default_max_tokens=int(env.get("GATEWAY_DEFAULT_MAX_TOKENS", "8192")),
             max_body_bytes=max_body,
             trust_env=env.get("GATEWAY_TRUST_ENV", "false").lower()
+            in {"1", "true", "yes", "on"},
+            auto_share=env.get("RIVER_AUTO_SHARE", "true").lower()
             in {"1", "true", "yes", "on"},
             user_agent=env.get(
                 "RIVER_USER_AGENT", _default_user_agent()

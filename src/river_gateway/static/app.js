@@ -21,10 +21,11 @@
     logout: "移除账号",
     manual_switch: "手动切换",
     error: "异常",
+    sharing: "数据共享",
   };
 
   const ERROR_HINTS = {
-    sharing_required: "请在官方 River 客户端开启数据共享后再刷新。",
+    sharing_required: "该账号尚未开启数据共享，点击卡片上的「同意数据共享」即可自动开启。",
     client_required: "上游拒绝默认客户端标识，请确认 RIVER_USER_AGENT 配置。",
     terms_required: "请先在官方 River 客户端确认最新服务条款。",
     quota_exhausted: "配额已耗尽，网关已自动切换至其他可用账号。",
@@ -41,6 +42,7 @@
     snippetLang: "python",
     loginPollTimer: null,
     autoRefreshTimer: null,
+    sharingPending: new Set(),
   };
 
   const $ = (id) => document.getElementById(id);
@@ -548,6 +550,9 @@
               acc.is_active ? "disabled" : ""
             }>设为当前</button>
             <button class="btn-subtle btn-xs" data-action="refresh">刷新额度</button>
+            <button class="btn-subtle btn-xs" data-action="sharing" ${
+              state.sharingPending.has(acc.id) ? "disabled" : ""
+            }>${state.sharingPending.has(acc.id) ? "请求中…" : "同意数据共享"}</button>
             ${
               acc.status === "cooldown" || acc.status === "blocked"
                 ? `<button class="btn-subtle btn-xs" data-action="reset-cooldown">解除冷却</button>`
@@ -597,6 +602,10 @@
         window.open(data.authorization_url, "_blank", "noopener,noreferrer");
         startLoginPolling();
         showToast("已打开 River 授权页面，请完成登录");
+      } else if (data.status === "pending") {
+        closeModal("add-account-modal");
+        startLoginPolling();
+        showToast("已有 River 登录流程进行中，请稍候…");
       }
     } catch (err) {
       setFeedback(els.addAccountFeedback, `请求失败：${err.message}`, "err");
@@ -617,7 +626,16 @@
         if (st.login_error) {
           showToast(`授权失败：${st.login_error}`);
         } else if (nowCount >= prevCount) {
-          showToast("River 账号授权成功并已加入账号池");
+          const sharing = st.login_sharing;
+          if (sharing && sharing.ok && sharing.enabled) {
+            showToast("River 账号授权成功，已同意并开启数据共享");
+          } else if (sharing && sharing.ok) {
+            showToast(`River 账号授权成功（${sharing.message || "未提供数据共享开关"}）`);
+          } else if (sharing) {
+            showToast(`账号已加入，但数据共享未开启：${sharing.message || "未知原因"}`);
+          } else {
+            showToast("River 账号授权成功并已加入账号池");
+          }
           fetchModels(true);
         }
       }
@@ -660,6 +678,39 @@
         showToast("账号额度与状态已刷新");
       } else {
         showToast("刷新失败");
+      }
+      return;
+    }
+
+    if (action === "sharing") {
+      if (state.sharingPending.has(accountId)) return;
+      state.sharingPending.add(accountId);
+      renderDashboard();
+      showToast("正在请求 River 开启数据共享…");
+      try {
+        const res = await fetch(`/api/accounts/${encodeURIComponent(accountId)}/sharing`, {
+          method: "POST",
+          headers: authHeaders(),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (res.ok && data.pool) {
+          state.pool = data.pool;
+          const sharing = data.sharing || {};
+          if (sharing.ok && sharing.enabled) {
+            showToast(sharing.message || "数据共享已开启");
+          } else if (sharing.ok) {
+            showToast(sharing.message || "River 当前未提供数据共享开关");
+          } else {
+            showToast(`数据共享未开启：${sharing.message || "未知原因"}`);
+          }
+        } else {
+          showToast(`请求失败：${data?.error?.message || `HTTP ${res.status}`}`);
+        }
+      } catch (err) {
+        showToast(`请求失败：${err.message}`);
+      } finally {
+        state.sharingPending.delete(accountId);
+        renderDashboard();
       }
       return;
     }
